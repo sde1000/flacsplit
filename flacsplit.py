@@ -25,7 +25,7 @@ class FileWithInfo(NamedTuple):
 
 
 class JobInfo(NamedTuple):
-    flacfile: flacfile
+    flacfile: "flacfile"
     tracknum: int
     outputfile: Path
 
