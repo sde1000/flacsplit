@@ -14,6 +14,7 @@ import argparse
 from pathlib import Path
 import itertools
 import multiprocessing
+import tempfile
 
 version = "0.5"
 
@@ -192,7 +193,6 @@ class flacfile:
         # Make sure the output directory exists
         outputfile.parent.mkdir(parents=True, exist_ok=True)
         outputtmpfile = outputfile.with_suffix(".tmp")
-        pictmpfile = None
         fields = [
             ('TITLE', '--tt', "{}"),
             ('ARTIST', '--ta', "{}"),
@@ -207,29 +207,34 @@ class flacfile:
             if tag:
                 id3opts.append(opt)
                 id3opts.append(template.format(tag))
-        # Add album art if present
-        if self.picture.data:
-            pictmpfile = outputfile.with_suffix(".tmppic")
-            with open(pictmpfile, 'wb') as f:
-                f.write(self.picture.data)
-            id3opts.append('--ti')
-            id3opts.append(str(pictmpfile))
 
-        flac = subprocess.Popen(
-            ["flac", "--decode",
-             "--totally-silent",
-             "--cue=%d.1-%d.1" % (tracknum, tracknum + 1),
-             "--output-name=-", str(self.path)],
-            stdout=subprocess.PIPE)
-        lame = subprocess.Popen(
-            ["lame", "--preset", self.args.lamepreset, "--silent"]
-            + id3opts + ["-", str(outputtmpfile)],
-            stdin=flac.stdout)
-        lame.communicate()
-        flac.wait()
-        lame.wait()
-        if pictmpfile:
-            pictmpfile.unlink()
+        pictmpfile = None
+        try:
+            if self.picture.data:
+                # The output name may already be at the filesystem limit.
+                # Close the picture before lame opens it, including on Windows.
+                with tempfile.NamedTemporaryFile(
+                        dir=str(outputfile.parent), delete=False) as f:
+                    pictmpfile = Path(f.name)
+                    f.write(self.picture.data)
+                id3opts.extend(['--ti', str(pictmpfile)])
+
+            flac = subprocess.Popen(
+                ["flac", "--decode",
+                 "--totally-silent",
+                 "--cue=%d.1-%d.1" % (tracknum, tracknum + 1),
+                 "--output-name=-", str(self.path)],
+                stdout=subprocess.PIPE)
+            lame = subprocess.Popen(
+                ["lame", "--preset", self.args.lamepreset, "--silent"]
+                + id3opts + ["-", str(outputtmpfile)],
+                stdin=flac.stdout)
+            lame.communicate()
+            flac.wait()
+            lame.wait()
+        finally:
+            if pictmpfile:
+                pictmpfile.unlink()
         if flac.returncode != 0 or lame.returncode != 0:
             try:
                 outputtmpfile.unlink()
